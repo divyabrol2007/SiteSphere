@@ -1,0 +1,702 @@
+================================================================================
+SITESPHERE - UNIVERSAL PREMISES & FACILITY MANAGEMENT SYSTEM
+FILE 2: NEW_CHANGES_DETAILED_EXPLANATION.txt
+================================================================================
+
+This document explains every newly added feature, Java concept, database
+change, authorization safeguard, and console UI enhancement in detail using
+exact class names, method names, variables, and code snippets from the final
+SiteSphere codebase.
+
+
+================================================================================
+SECTION 1: JAVA STREAMS (REAL-TIME COMPLAINT & STAFF ANALYTICS)
+================================================================================
+
+1. FEATURE / CONCEPT NAME
+   Java Streams API (java.util.stream) for Complaint and Staff Analytics
+
+2. WHY IT WAS ADDED
+   Before this enhancement, SiteSphere could only print raw complaint and staff
+   lists. Administrators had no way to see counts, distributions, averages, or
+   filtered views without manually reading through every record.
+
+3. WHAT PROBLEM IT SOLVES
+   Converts raw database records fetched into List<ComplaintRecord> and
+   List<StaffCandidate> into actionable metrics (counts by status/priority,
+   unresolved/critical filtering, most common category, average resolution time,
+   average staff rating, and department/rating-based staff filtering) cleanly
+   and declaratively without nested manual loops.
+
+4. EXACT JAVA FILE
+   SiteSphere/src/Management.java
+
+5. EXACT CLASS AND METHOD NAMES
+   - Class  : Management
+   - Inner  : Management.ComplaintRecord (getResolutionHours())
+   - Methods:
+     * displayAnalyticsDashboard(int premisesId)       (lines 2202-2321)
+     * displayStaffStreamsInsights(int premisesId, String departmentFilter)
+                                                       (lines 2323-2358)
+     * filterList(List<T> list, Predicate<T> predicate)(lines 340-347)
+     * sortList(List<T> list, Comparator<T> comparator)(lines 349-356)
+     * countByKey(List<T> list, Function<T, K> classifier) (lines 358-365)
+
+6. IMPORTANT VARIABLES AND THEIR PURPOSE
+   - complaints           : List<ComplaintRecord> loaded from MySQL for the
+                            current premises via fetchComplaints(premisesId).
+   - staffList            : List<StaffCandidate> loaded via fetchStaff(premisesId).
+   - totalComplaints      : long count of all complaints in the premises.
+   - pendingCount, assignedCount, inProgressCount, completedCount
+                          : long counts per workflow state.
+   - unresolvedComplaints : List<ComplaintRecord> of non-resolved complaints.
+   - criticalComplaints   : List<ComplaintRecord> of Critical/Emergency items.
+   - priorityDist         : Map<String, Long> grouping normalized priorities to
+                            their counts.
+   - statusDist           : Map<String, Long> grouping status names to counts.
+   - topCategory          : Optional<Map.Entry<String, Long>> holding the most
+                            frequent complaint category.
+   - avgResolutionHours   : OptionalDouble of hours between createdAt and
+                            resolvedAt (or updatedAt) for resolved complaints.
+   - availableStaff       : List<StaffCandidate> where availability is Available.
+   - avgStaffRating       : OptionalDouble across staff with totalReviews > 0.
+   - highRatedStaff       : List<StaffCandidate> with rating >= 4.0 sorted desc.
+
+7. ACTUAL CODE SNIPPETS FROM FINAL IMPLEMENTATION
+   Snippet A - Status counts, filtering, and groupingBy in
+   Management.displayAnalyticsDashboard(int premisesId):
+
+     long totalComplaints = complaints.stream().count();
+     long pendingCount = complaints.stream()
+             .filter(c -> "Pending".equalsIgnoreCase(c.status))
+             .count();
+     long completedCount = complaints.stream()
+             .filter(c -> isCompletedStatus(c.status))
+             .count();
+
+     Map<String, Long> priorityDist = complaints.stream()
+             .collect(Collectors.groupingBy(
+                     c -> normalizePriority(c.priority),
+                     Collectors.counting()));
+
+     Optional<Map.Entry<String, Long>> topCategory = complaints.stream()
+             .filter(c -> c.category != null && !c.category.isBlank())
+             .collect(Collectors.groupingBy(
+                     c -> c.category.trim(),
+                     Collectors.counting()))
+             .entrySet()
+             .stream()
+             .max(Map.Entry.comparingByValue());
+
+   Snippet B - Average resolution time calculation with null-safety:
+
+     OptionalDouble avgResolutionHours = complaints.stream()
+             .filter(c -> isCompletedStatus(c.status))
+             .map(ComplaintRecord::getResolutionHours)
+             .filter(Objects::nonNull)
+             .mapToDouble(Double::doubleValue)
+             .average();
+
+   Snippet C - Staff filtering and multi-key sorting in
+   displayStaffStreamsInsights(int premisesId, String departmentFilter):
+
+     List<StaffCandidate> topRated = staffList.stream()
+             .filter(s -> s.totalReviews > 0 && s.rating >= 4.0)
+             .sorted(Comparator.comparingDouble((StaffCandidate s) -> s.rating).reversed()
+                     .thenComparingInt((StaffCandidate s) -> s.experience).reversed())
+             .collect(Collectors.toList());
+
+8. EXPLANATION OF THE SYNTAX
+   - .stream() creates a sequential data pipeline over a List without modifying
+     the original list.
+   - .filter(c -> ...) keeps only elements matching a boolean lambda Predicate.
+   - .map(ComplaintRecord::getResolutionHours) uses a method reference to
+     transform each ComplaintRecord into a Double (or null if timestamps are
+     missing).
+   - .filter(Objects::nonNull) discards nulls before converting to primitive
+     doubles via .mapToDouble(Double::doubleValue).
+   - .average() returns an OptionalDouble, which safely represents "no value"
+     when zero resolved complaints exist (preventing NaN or divide-by-zero).
+   - Collectors.groupingBy(classifier, Collectors.counting()) builds a
+     Map<Key, Long> frequency table in one pass.
+   - .entrySet().stream().max(Map.Entry.comparingByValue()) finds the Map
+     entry with the highest count and wraps it in Optional<...> in case the
+     map is empty.
+   - .forEach(...) is used on maps/lists (for example, deptCounts.forEach(...)
+     and warnings.forEach(...)) to print formatted entries cleanly.
+
+9. STEP-BY-STEP EXECUTION FLOW
+   1) Admin chooses [13] View Analytics Dashboard or [16] Staff Analytics.
+   2) Management queries MySQL using PreparedStatement for currentPremisesId
+      and builds List<ComplaintRecord> and List<StaffCandidate>.
+   3) Stream pipelines run in memory to calculate counts, groupings, averages,
+      and sorted/filtered sublists.
+   4) Results are rendered inside ConsoleUI boxes with Optional/empty checks.
+
+
+================================================================================
+SECTION 2: JAVA GENERICS (REUSABLE TYPE-SAFE DISPLAY & COLLECTION UTILITIES)
+================================================================================
+
+1. FEATURE / CONCEPT NAME
+   Java Generics (<T>, Bounded Type Parameters, Multiple Type Parameters)
+
+2. WHY IT WAS ADDED
+   Previously, Management had separate custom loops to print rooms, complaints,
+   and staff. Adding notifications and filtered complaint/staff views would
+   have caused heavy code duplication.
+
+3. WHAT PROBLEM IT SOLVES
+   Provides compile-time type safety without raw types or unsafe casts, and
+   allows one shared display/filter/sort/grouping engine to operate across
+   Room, StaffCandidate, ComplaintRecord, and NotificationItem uniformly.
+
+4. EXACT JAVA FILES
+   - SiteSphere/src/Premises.java   (lines 7-9, 130, 181-190)
+   - SiteSphere/src/Management.java (lines 89, 163, 267, 311-365)
+
+5. EXACT INTERFACE, CLASS, AND METHOD NAMES
+   - Interface : Displayable (in Premises.java) with String toDisplayCard()
+   - Models implementing Displayable:
+     * Room (Premises.java)
+     * Management.StaffCandidate (Management.java)
+     * Management.ComplaintRecord (Management.java)
+     * Management.NotificationItem (Management.java)
+   - Generic methods in Management.java:
+     * public <T> void displayList(List<T> list)
+     * public <T extends Displayable> void displayList(List<T> list,
+           String sectionTitle, String emptyMessage)
+     * public <T> List<T> filterList(List<T> list, Predicate<T> predicate)
+     * public <T> List<T> sortList(List<T> list, Comparator<T> comparator)
+     * public <T, K> Map<K, Long> countByKey(List<T> list,
+           Function<T, K> classifier)
+
+6. IMPORTANT VARIABLES AND THEIR PURPOSE
+   - <T>           : Generic element type parameter (e.g., Room, ComplaintRecord,
+                     StaffCandidate, NotificationItem).
+   - <T extends Displayable> : Bounded type parameter guaranteeing any passed
+                               object implements toDisplayCard().
+   - <T, K>        : Two type parameters where T is item type and K is grouping
+                     key type (e.g., String department or category).
+   - displayable   : Pattern-matched Displayable reference inside displayList().
+
+7. ACTUAL CODE SNIPPETS FROM FINAL IMPLEMENTATION
+   From Premises.java:
+     interface Displayable {
+         String toDisplayCard();
+     }
+
+   From Management.java:
+     public <T> void displayList(List<T> list) {
+         if (list == null || list.isEmpty()) {
+             ConsoleUI.warning("No records found to display.");
+             return;
+         }
+
+         for (int i = 0; i < list.size(); i++) {
+             T item = list.get(i);
+             if (item instanceof Displayable displayable) {
+                 System.out.println(displayable.toDisplayCard());
+             } else {
+                 System.out.println("  " + String.valueOf(item));
+             }
+             if (i < list.size() - 1) {
+                 ConsoleUI.printThinSeparator();
+             }
+         }
+     }
+
+     public <T extends Displayable> void displayList(
+             List<T> list, String sectionTitle, String emptyMessage) {
+         ConsoleUI.printSection(sectionTitle);
+         if (list == null || list.isEmpty()) {
+             ConsoleUI.warning(emptyMessage);
+             return;
+         }
+         displayList(list);
+     }
+
+8. EXPLANATION OF THE SYNTAX
+   - <T> before void declares a method-level type parameter; callers do not need
+     to cast when passing List<Room> or List<NotificationItem>.
+   - <T extends Displayable> is an upper-bounded generic: only lists whose
+     elements implement Displayable can be passed to the titled overload.
+   - item instanceof Displayable displayable uses Java pattern matching for
+     instanceof, safely binding the typed variable without an explicit cast.
+   - Predicate<T>, Comparator<T>, and Function<T, K> preserve full generic
+     type checking in filterList(), sortList(), and countByKey().
+
+9. STEP-BY-STEP EXECUTION FLOW
+   1) A method such as displayRooms(), displayComplaints(),
+      displayNotifications(), sortStaffByRating(), or
+      displayUnresolvedCriticalComplaints() builds a typed List<...>.
+   2) It passes that list into displayList(list, title, emptyMessage).
+   3) displayList prints the section header, checks for empty/null, prints
+      each item's toDisplayCard(), and inserts thin dividers between cards.
+
+
+================================================================================
+SECTION 3: FILE READING (EXTERNALIZED ESCALATION CONFIGURATION)
+================================================================================
+
+1. FEATURE / CONCEPT NAME
+   Configuration File Reading using FileReader & BufferedReader
+
+2. WHY IT WAS ADDED
+   Escalation SLA hours (how long a complaint can remain unresolved before its
+   priority increases) should be configurable without editing or recompiling
+   Java source code.
+
+3. WHAT PROBLEM IT SOLVES
+   Eliminates hardcoded normal escalation thresholds, supports launching the
+   application from multiple working directories (project root or src/), and
+   prevents crashes when the config file is missing, unreadable, or has
+   malformed/invalid lines.
+
+4. EXACT FILES
+   - SiteSphere/config/escalation_rules.txt
+   - SiteSphere/src/Management.java
+
+5. EXACT CLASS AND METHOD NAMES
+   - Class  : Management
+   - Methods:
+     * public File resolveEscalationConfigFile()         (lines 1933-1947)
+     * private Map<String, Integer> createFallbackEscalationRules()
+                                                         (lines 1949-1956)
+     * public Map<String, Integer> loadEscalationRules() (lines 1958-2031)
+     * private String normalizePriorityKeyStrict(String key) (lines 2033-2040)
+     * public void displayEscalationRules()              (lines 2042-2049)
+
+6. IMPORTANT VARIABLES AND THEIR PURPOSE
+   - candidatePaths       : String[] checking:
+                            1) config/escalation_rules.txt
+                            2) ../config/escalation_rules.txt
+                            3) SiteSphere/config/escalation_rules.txt
+   - rules                : Map<String, Integer> (LinkedHashMap) mapping
+                            normalized priority ("Critical", "High", "Medium",
+                            "Low") to integer threshold hours.
+   - warnings             : List<String> collecting non-fatal parse warnings to
+                            report clearly to the Admin.
+   - reader               : BufferedReader wrapping FileReader inside
+                            try-with-resources.
+   - usedFallbackForMissing: boolean flagging if any priority had to fall back
+                             to default values.
+
+7. ACTUAL CODE SNIPPETS FROM FINAL IMPLEMENTATION
+   Config file contents (SiteSphere/config/escalation_rules.txt):
+     # SiteSphere Automatic Escalation Rules
+     # Format: Priority=Hours
+     # Supported Priorities: Critical, High, Medium, Low
+     Critical=6
+     High=24
+     Medium=72
+     Low=120
+
+   File reading loop in Management.loadEscalationRules():
+     try (BufferedReader reader = new BufferedReader(new FileReader(configFile))) {
+         String line;
+         int lineNumber = 0;
+
+         while ((line = reader.readLine()) != null) {
+             lineNumber++;
+             String trimmed = line.trim();
+             if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("//")) {
+                 continue;
+             }
+
+             String[] parts = trimmed.split("=", 2);
+             if (parts.length != 2) {
+                 warnings.add("Line " + lineNumber + " malformed (expected Priority=Hours): '" + trimmed + "'");
+                 continue;
+             }
+             ...
+             int hours = Integer.parseInt(rawVal);
+             if (hours <= 0) { ... }
+             rules.put(normalizedKey, hours);
+         }
+     } catch (IOException e) { ... }
+
+8. EXPLANATION OF THE SYNTAX
+   - File.separator ensures OS-independent path resolution (\ on Windows, /
+     on Unix).
+   - try (BufferedReader reader = new BufferedReader(new FileReader(configFile)))
+     uses try-with-resources, guaranteeing close() is invoked automatically
+     even if an exception occurs.
+   - reader.readLine() reads one text line per iteration until null (EOF).
+   - trimmed.split("=", 2) splits at most once on '=' so malformed lines are
+     detected cleanly without throwing ArrayIndexOutOfBoundsException.
+   - NumberFormatException is caught per line so a single bad line does not
+     discard valid lines or crash the program.
+
+9. STEP-BY-STEP EXECUTION FLOW
+   1) resolveEscalationConfigFile() checks candidate paths in order.
+   2) If no file exists, loadEscalationRules() warns the admin and returns
+      createFallbackEscalationRules().
+   3) Otherwise, BufferedReader reads line by line, skipping blank/#/// lines.
+   4) Valid Priority=Hours pairs (hours > 0) are stored in rules.
+   5) Any malformed line, unknown priority, or invalid number is added to
+      warnings and displayed to the admin; missing priorities are filled from
+      fallback defaults.
+
+
+================================================================================
+SECTION 4: ADMIN ANALYTICS DASHBOARD
+================================================================================
+
+1. FEATURE / CONCEPT NAME
+   Admin System Analytics Dashboard with Console Progress Bars
+
+2. WHY IT WAS ADDED
+   Gives facility admins an immediate visual overview of complaint backlog,
+   resolution performance, critical workload, and staff capacity/ratings.
+
+3. WHAT PROBLEM IT SOLVES
+   Replaces manual database inspection with a single dashboard screen powered
+   by live MySQL queries and Java Streams, safely handling empty premises with
+   zero division-by-zero errors.
+
+4. EXACT JAVA FILES
+   - SiteSphere/src/Management.java (displayAnalyticsDashboard)
+   - SiteSphere/src/Main.java       (adminMenu option [13], ConsoleUI.progressBar)
+
+5. EXACT CLASS AND METHOD NAMES
+   - Management.displayAnalyticsDashboard(int premisesId) (lines 2202-2321)
+   - ConsoleUI.progressBar(String label, long count, long total, String color)
+                                                          (Main.java 1112-1123)
+
+6. IMPORTANT VARIABLES AND THEIR PURPOSE
+   - totalComplaints, pendingCount, assignedCount, inProgressCount,
+     completedCount, unresolvedComplaints, criticalComplaints,
+     highPriorityCount, availableStaff, busyStaffCount, avgStaffRating,
+     highRatedStaff, topCategory, avgResolutionHours (all computed from MySQL).
+   - ratio, filled, pct in ConsoleUI.progressBar(): compute bar width (18
+     blocks) and percentage only when total > 0, defaulting to 0 otherwise.
+
+7. ACTUAL CODE SNIPPETS FROM FINAL IMPLEMENTATION
+   Zero-division safe progress bar in ConsoleUI.progressBar():
+     int barWidth = 18;
+     double ratio = (total > 0) ? ((double) count / total) : 0.0;
+     int filled = (int) Math.round(ratio * barWidth);
+     filled = Math.max(0, Math.min(barWidth, filled));
+     int pct = (total > 0) ? (int) Math.round(ratio * 100.0) : 0;
+
+     String bar = colorize(BAR_FULL.repeat(filled), color)
+             + colorize(BAR_EMPTY.repeat(barWidth - filled), DIM);
+
+     return String.format("%-13s %s %3d%% (%d)", label, bar, pct, count);
+
+8. EXPLANATION OF THE SYNTAX
+   - Ternary (total > 0) ? ((double) count / total) : 0.0 casts count to double
+     for floating-point division and avoids ArithmeticException / NaN when
+     total == 0.
+   - String.repeat(n) repeats the block character (█ / ░ or # / .) to draw
+     aligned visual bars.
+   - String.format("%-13s %s %3d%% (%d)", ...) left-aligns the label in 13
+     chars and right-aligns percentage in 3 chars.
+
+9. STEP-BY-STEP EXECUTION FLOW
+   1) Admin logs in and picks [13] View Analytics Dashboard.
+   2) fetchComplaints(currentPremisesId) and fetchStaff(currentPremisesId)
+      query MySQL.
+   3) Streams compute all metrics and distributions.
+   4) ConsoleUI renders the header, key metrics, status progress bars, and
+      priority progress bars; if totalComplaints == 0, prints "No complaints
+      recorded yet." cleanly.
+
+
+================================================================================
+SECTION 5: COMPLAINT PRIORITY & AUTOMATIC ESCALATION
+================================================================================
+
+1. FEATURE / CONCEPT NAME
+   Complaint Priority Selection & Timestamp-Based Automatic Escalation Engine
+
+2. WHY IT WAS ADDED
+   Critical/High/Medium/Low complaints left unresolved beyond their SLA hours
+   need automatic priority promotion and admin alerting so urgent issues are
+   never ignored.
+
+3. WHAT PROBLEM IT SOLVES
+   - Updates occupant complaint registration to support Critical priority.
+   - Evaluates complaint age using MySQL timestamps without manual date input.
+   - Prevents repeated escalation spam on the same complaint by tracking
+     last_escalated_at and escalation_count in MySQL.
+   - Never escalates Resolved/Completed or already-Critical complaints, and
+     never corrupts workflow status.
+
+4. EXACT FILES
+   - SiteSphere/src/Database.java   (ensureSafeSchemaUpdates, addColumnIfMissing)
+   - SiteSphere/src/Main.java       (registerComplaintMenu, escalationManagementMenu)
+   - SiteSphere/src/Management.java (runEscalationCheck, getNextEscalatedPriority,
+                                     displayUnresolvedCriticalComplaints)
+
+5. EXACT CLASS AND METHOD NAMES
+   - Database.ensureSafeSchemaUpdates(Connection con)
+   - Database.addColumnIfMissing(...)
+   - Main.registerComplaintMenu(User user)
+   - Main.escalationManagementMenu()
+   - Management.runEscalationCheck(int premisesId)
+   - Management.getNextEscalatedPriority(String normalizedPriority)
+   - Management.displayUnresolvedCriticalComplaints(int premisesId)
+
+6. IMPORTANT VARIABLES AND THEIR PURPOSE
+   - last_escalated_at (SQL TIMESTAMP NULL) : Records when a complaint was last
+                                              escalated so the next escalation
+                                              waits for the NEW priority's
+                                              threshold instead of re-triggering
+                                              immediately.
+   - escalation_count  (SQL INT DEFAULT 0)  : Tracks how many escalations
+                                              occurred on that complaint.
+   - referenceTs       : (lastEscalatedAt != null) ? lastEscalatedAt : createdAt.
+   - elapsedHours      : (System.currentTimeMillis() - referenceTs.getTime())
+                         / 3600000.0.
+   - thresholdHours    : Loaded dynamically from config/escalation_rules.txt.
+   - nextPriority      : Low -> Medium -> High -> Critical.
+
+7. ACTUAL CODE SNIPPETS FROM FINAL IMPLEMENTATION
+   In Management.runEscalationCheck(int premisesId):
+     Timestamp referenceTs = (lastEscalatedAt != null) ? lastEscalatedAt : createdAt;
+     double elapsedHours = Math.max(
+             0.0,
+             (System.currentTimeMillis() - referenceTs.getTime()) / 3600000.0);
+
+     if (elapsedHours >= thresholdHours) {
+         String nextPriority = getNextEscalatedPriority(normalized);
+         if (nextPriority.equalsIgnoreCase(normalized)) {
+             continue;
+         }
+
+         try (PreparedStatement ups = con.prepareStatement(updateSql)) {
+             ups.setString(1, nextPriority);
+             ups.setInt(2, complaintId);
+             ups.setString(3, currentPriority);
+
+             if (ups.executeUpdate() == 1) {
+                 escalatedCount++;
+                 String alertMsg = String.format(...);
+                 notifyAdmins(con, premisesId, alertMsg, "ESCALATION");
+                 ...
+             }
+         }
+     }
+
+8. EXPLANATION OF THE SYNTAX
+   - SELECT ... FOR UPDATE locks the selected unresolved complaint rows within
+     the transaction until con.commit() or con.rollback().
+   - WHERE complaint_id = ? AND priority = ? AND status NOT IN ('Resolved',
+     'Completed') performs an optimistic/atomic check so completed complaints
+     are never escalated.
+   - COALESCE(escalation_count, 0) + 1 safely handles legacy rows where
+     escalation_count might be NULL.
+   - Null timestamp guard: if (createdAt == null) continue; avoids NPE.
+
+9. STEP-BY-STEP EXECUTION FLOW
+   1) Admin opens [14] Escalation Management -> [1] Run Automatic Escalation
+      Check Now.
+   2) loadEscalationRules() reads Critical/High/Medium/Low hours from
+      config/escalation_rules.txt.
+   3) A transaction opens (con.setAutoCommit(false)) and queries unresolved
+      complaints belonging strictly to currentPremisesId.
+   4) Already-Critical (and legacy Emergency) complaints and null-timestamp
+      rows are skipped.
+   5) If elapsedHours >= thresholdHours, priority advances one tier,
+      last_escalated_at and escalation_count update in MySQL, and an ESCALATION
+      notification is created for every Admin of that premises.
+   6) Transaction commits and a formatted report is printed.
+
+
+================================================================================
+SECTION 6: PERSISTENT NOTIFICATION SYSTEM
+================================================================================
+
+1. FEATURE / CONCEPT NAME
+   MySQL-Backed User Notification System & Inbox Center
+
+2. WHY IT WAS ADDED
+   Users previously had no asynchronous alerts when complaints were created,
+   assigned, started, resolved, or escalated.
+
+3. WHAT PROBLEM IT SOLVES
+   Persists event notifications in MySQL so users see unread counts upon login
+   and across application restarts, while guaranteeing strict user isolation.
+
+4. EXACT FILES
+   - SiteSphere/src/Database.java   (notifications table DDL)
+   - SiteSphere/src/Management.java (NotificationItem + notification methods)
+   - SiteSphere/src/Main.java       (unread badges on all 3 dashboards +
+                                     notificationsMenu)
+
+5. EXACT CLASS AND METHOD NAMES
+   - Management.NotificationItem (implements Displayable)
+   - Management.createNotification(Connection con, int userId, String message,
+         String type)
+   - Management.notifyAdmins(Connection con, int premisesId, String message,
+         String type)
+   - Management.getUnreadNotificationCount(int userId)
+   - Management.fetchNotifications(int userId, boolean unreadOnly)
+   - Management.displayNotifications(int userId, boolean unreadOnly)
+   - Management.markNotificationAsRead(int notificationId, int userId)
+   - Management.markAllNotificationsAsRead(int userId)
+   - Main.notificationsMenu(User user)
+
+6. IMPORTANT VARIABLES AND THEIR PURPOSE
+   - notificationId   : Auto-increment primary key.
+   - userId           : Recipient user_id (FK to users.user_id).
+   - notificationType : NEW_COMPLAINT, ASSIGNMENT, STATUS_UPDATE,
+                        COMPLAINT_RESOLVED, ESCALATION.
+   - isRead           : boolean persisted in MySQL (FALSE by default).
+   - createdAt        : SQL TIMESTAMP DEFAULT CURRENT_TIMESTAMP.
+
+7. ACTUAL CODE SNIPPETS FROM FINAL IMPLEMENTATION
+   Event hook inside Management.assignBestAvailableStaff():
+     if (ps.executeUpdate() == 1) {
+         String msg = String.format(
+                 "You have been assigned to Complaint #%d (%s, Priority: %s) in Room %s.",
+                 complaintId, category, priority, roomNumber);
+         createNotification(con, staff.userId, msg, "ASSIGNMENT");
+         con.commit();
+         ...
+     }
+
+   Strict ownership check when marking read:
+     String sql = """
+             UPDATE notifications
+             SET is_read = TRUE
+             WHERE notification_id = ?
+             AND user_id = ?
+             """;
+
+8. EXPLANATION OF THE SYNTAX
+   - Passing the active Connection con into createNotification(...) and
+     notifyAdmins(...) ensures the notification INSERT happens in the SAME
+     database transaction as the triggering action (e.g., complaint creation,
+     staff assignment, start, resolve, or escalation). If the action rolls back,
+     no orphan notification is saved.
+   - Filtering every SELECT and UPDATE by user_id = ? guarantees private
+     isolation between users.
+
+9. STEP-BY-STEP EXECUTION FLOW
+   1) Event occurs (e.g., Occupant submits complaint -> notifyAdmins creates
+      unread NEW_COMPLAINT row(s) for that premises's Admins).
+   2) On any dashboard loop iteration, getUnreadNotificationCount(userId)
+      updates the menu badge (e.g. [2 Unread]).
+   3) User chooses View Notifications -> notificationsMenu(user) opens with
+      options to view unread, view all, mark one read, or mark all read.
+
+
+================================================================================
+SECTION 7: AUTHORIZATION & INPUT VALIDATION STRENGTHENING
+================================================================================
+
+1. FEATURE / CONCEPT NAME
+   Role/Premises Authorization Scoping & Safe Scanner Input Parsing
+
+2. WHY IT WAS ADDED
+   In the original codebase, Occupants and Staff could view all premises
+   complaints, Staff could start/complete unassigned complaints, Admin could
+   assign complaints across premises by ID, and Scanner.nextInt() crashed on
+   non-numeric input.
+
+3. WHAT PROBLEM IT SOLVES
+   Enforces strict data isolation and prevents runtime crashes or invalid blank
+   database entries without breaking existing method signatures.
+
+4. EXACT JAVA FILES
+   - SiteSphere/src/Management.java
+   - SiteSphere/src/Main.java
+
+5. EXACT METHOD NAMES
+   - Management.displayOccupantComplaints(int premisesId, int occupantId)
+   - Management.displayStaffComplaints(int premisesId, int staffId)
+   - Management.assignBestAvailableStaff(int complaintId, int expectedPremisesId)
+   - Management.assignUsingThread(int complaintId, int expectedPremisesId)
+   - Management.assignUsingRunnable(int complaintId, int expectedPremisesId)
+   - Management.startComplaint(int complaintId, int staffId, int expectedPremisesId)
+   - Management.completeComplaint(int complaintId, int expectedStaffId,
+         int expectedPremisesId)
+   - Main.readInt(String prompt)
+   - Main.readDouble(String prompt)
+   - Main.readNonEmptyLine(String prompt)
+
+6. ACTUAL CODE SNIPPETS FROM FINAL IMPLEMENTATION
+   In Management.startComplaint(int complaintId, int staffId, int expectedPremisesId):
+     if (expectedPremisesId > 0 && premisesId != expectedPremisesId) {
+         ConsoleUI.error("Unauthorized: Complaint belongs to a different premises.");
+         con.rollback();
+         return;
+     }
+     if (staffId > 0 && (assignedStaff == null || assignedStaff != staffId)) {
+         ConsoleUI.error("Unauthorized: You can only start complaints assigned to you.");
+         con.rollback();
+         return;
+     }
+
+   In Main.readInt(String prompt):
+     static int readInt(String prompt) {
+         while (true) {
+             System.out.print(ConsoleUI.colorize("  > ", ConsoleUI.BRIGHT_CYAN) + prompt);
+             String line = sc.nextLine().trim();
+             try {
+                 return Integer.parseInt(line);
+             } catch (NumberFormatException e) {
+                 ConsoleUI.warning("Please enter a valid whole number.");
+             }
+         }
+     }
+
+7. EXPLANATION OF THE SYNTAX
+   - Overloading existing 1-arg methods (assignBestAvailableStaff(int),
+     startComplaint(int), completeComplaint(int)) preserves backward
+     compatibility while Main calls the strict 2-arg/3-arg authorized versions.
+   - Using sc.nextLine() + Integer.parseInt / Double.parseDouble consumes the
+     entire input line, eliminating leftover newline bugs after numeric reads.
+
+
+================================================================================
+SECTION 8: CREATIVE CONSOLE OUTPUT REDESIGN (ConsoleUI)
+================================================================================
+
+1. FEATURE / CONCEPT NAME
+   ConsoleUI Styling Engine (ANSI Colors, Adaptive Unicode/ASCII Boxes, Badges)
+
+2. WHY IT WAS ADDED
+   Transforms basic System.out.println text into a cohesive, modern, dark-
+   terminal-friendly management interface without creating an extra .java file.
+
+3. WHAT PROBLEM IT SOLVES
+   - Prevents garbled escape codes when ANSI is unsupported (detectAnsiSupport).
+   - Prevents '?' characters on Windows codepages like Cp1252 by checking
+     System.out.charset().newEncoder().canEncode("╔═╗║╚╝╠╣─█░") and falling
+     back cleanly to ASCII (+, =, |, -, #, .) when needed.
+   - Keeps right-hand box borders perfectly aligned even when lines contain
+     invisible ANSI color codes (stripAnsi + padRight).
+
+4. EXACT JAVA FILE
+   SiteSphere/src/Main.java (package-private class ConsoleUI, lines 845-1141)
+
+5. EXACT CLASS AND METHOD NAMES
+   - Class: ConsoleUI
+   - Methods:
+     * detectAnsiSupport(), detectUnicodeSupport()
+     * colorize(), stripAnsi(), padRight(), center()
+     * printWelcomeBanner(), printBoxHeader(), printBoxLine(),
+       printBoxDivider(), printBoxFooter(), printMenu()
+     * printSection(), printThinSeparator(), kv()
+     * success(), error(), warning(), info(), highlight()
+     * formatPriority(), formatStatus(), formatAvailability(),
+       formatNotificationType()
+     * progressBar(), briefLoader()
+
+6. EXPLANATION OF KEY TECHNIQUES
+   - stripAnsi(text) uses regex "\\u001B\\[[0-9;]*m" so padding calculates
+     visible character count rather than byte/escape length.
+   - briefLoader(label) runs a 240ms spinner only when System.console() != null
+     and ANSI_ENABLED is true, skipping animation in piped/non-ANSI terminals.
+   - Each role menu uses a distinct accent theme:
+     * Main Menu       : BRIGHT_CYAN
+     * Admin Center    : BRIGHT_CYAN border + BRIGHT_MAGENTA header
+     * Escalation Menu : BRIGHT_RED border + BRIGHT_YELLOW header
+     * Occupant Portal : BRIGHT_BLUE border + BRIGHT_GREEN header
+     * Staff Hub       : BRIGHT_YELLOW border + BRIGHT_CYAN header
+     * Notifications   : BRIGHT_BLUE border + BRIGHT_YELLOW header
+================================================================================

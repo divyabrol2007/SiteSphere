@@ -133,14 +133,24 @@ class Room implements Displayable {
     private String roomNumber;
     private String roomType;
     private int capacity;
+    private Integer occupantId;
+    private String occupantName;
 
     public Room(int roomId, String roomNumber,
                 String roomType, int capacity) {
+        this(roomId, roomNumber, roomType, capacity, null, null);
+    }
+
+    public Room(int roomId, String roomNumber,
+                String roomType, int capacity,
+                Integer occupantId, String occupantName) {
 
         this.roomId = roomId;
         this.roomNumber = roomNumber;
         this.roomType = roomType;
         this.capacity = capacity;
+        this.occupantId = occupantId;
+        this.occupantName = occupantName;
     }
 
     // Getters
@@ -158,6 +168,14 @@ class Room implements Displayable {
 
     public int getCapacity() {
         return capacity;
+    }
+
+    public Integer getOccupantId() {
+        return occupantId;
+    }
+
+    public String getOccupantName() {
+        return occupantName;
     }
 
     // Setters
@@ -180,8 +198,11 @@ class Room implements Displayable {
 
     @Override
     public String toDisplayCard() {
-        return String.format("  %-10s | Room %-10s | Type: %-16s | Capacity: %d",
-                "#" + roomId, roomNumber, roomType, capacity);
+        String occLabel = (occupantName != null && !occupantName.isBlank())
+                ? "Occupant: " + occupantName
+                : "Vacant";
+        return String.format("  %-10s | Room %-10s | Type: %-16s | Capacity: %d (Single Seat) | %s",
+                "#" + roomId, roomNumber, roomType, capacity, occLabel);
     }
 
     @Override

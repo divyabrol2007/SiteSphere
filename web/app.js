@@ -5,7 +5,8 @@
     staffSort: "recommended",
     staffDept: "",
     notifUnreadOnly: false,
-    adminComplaints: []
+    adminComplaints: [],
+    vacantRoomsCount: 0
   };
 
   // ==================================================
@@ -356,9 +357,37 @@
   async function loadAdminRooms() {
     const data = await api("/api/admin/rooms");
     const rooms = data.rooms || [];
+
+    const vacantRooms = rooms.filter(r => !r.occupantId);
+    state.vacantRoomsCount = vacantRooms.length;
+
+    const roomSelect = document.getElementById("occ-room-number");
+    const occSubmitBtn = document.getElementById("occ-submit-btn");
+    const hint = document.getElementById("occ-room-hint");
+
+    if (roomSelect) {
+      if (vacantRooms.length === 0) {
+        roomSelect.innerHTML = `<option value="">No vacant rooms registered — add a room first</option>`;
+        roomSelect.disabled = true;
+      } else {
+        roomSelect.innerHTML = `<option value="">-- Select a registered vacant room --</option>` + vacantRooms.map(r =>
+          `<option value="${esc(r.roomNumber)}">Room ${esc(r.roomNumber)} — ${esc(r.roomType)} (Single Seat)</option>`
+        ).join("");
+        roomSelect.disabled = false;
+      }
+    }
+    if (occSubmitBtn) {
+      occSubmitBtn.disabled = vacantRooms.length === 0;
+    }
+    if (hint) {
+      hint.textContent = vacantRooms.length > 0
+        ? `${vacantRooms.length} vacant single-seat room(s) available for occupant assignment.`
+        : "Register a room under 'Add Room' first before registering an occupant.";
+    }
+
     const tbody = document.getElementById("admin-rooms-tbody");
     if (rooms.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="4" class="muted">No rooms registered yet.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="5" class="muted">No rooms registered yet.</td></tr>`;
       return;
     }
     tbody.innerHTML = rooms.map(r => `
@@ -366,7 +395,8 @@
         <td>#${r.roomId}</td>
         <td><strong>${esc(r.roomNumber)}</strong></td>
         <td>${esc(r.roomType)}</td>
-        <td>${r.capacity}</td>
+        <td>${r.capacity} (Single Seat)</td>
+        <td>${r.occupantName ? esc(r.occupantName) : '<span class="muted">Vacant</span>'}</td>
       </tr>
     `).join("");
   }
@@ -837,7 +867,7 @@
           body: JSON.stringify({
             roomNumber: document.getElementById("room-number").value.trim(),
             roomType: document.getElementById("room-type").value.trim(),
-            capacity: Number(document.getElementById("room-capacity").value)
+            capacity: 1
           })
         });
         showToast(res.message, "success");
@@ -854,8 +884,13 @@
     document.getElementById("register-occupant-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const email = document.getElementById("occ-email").value.trim();
+      const roomNumber = document.getElementById("occ-room-number").value.trim();
       if (!isValidEmail(email)) {
         showToast(EMAIL_RULE_MSG, "error");
+        return;
+      }
+      if (!roomNumber) {
+        showToast("Please register and select a vacant room first.", "error");
         return;
       }
       const btn = e.target.querySelector("button[type='submit']");
@@ -866,15 +901,20 @@
           body: JSON.stringify({
             name: document.getElementById("occ-name").value.trim(),
             email,
-            password: document.getElementById("occ-password").value
+            password: document.getElementById("occ-password").value,
+            roomNumber
           })
         });
         showToast(res.message, "success");
         e.target.reset();
+        await loadAdminRooms();
       } catch (err) {
         showToast(err.message, "error");
       } finally {
         setBusy(btn, false);
+        if (state.vacantRoomsCount === 0) {
+          btn.disabled = true;
+        }
       }
     });
 

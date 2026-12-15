@@ -311,6 +311,22 @@ public class Management {
         }
     }
 
+    static class OccupantRegistrationResult {
+        final boolean ok;
+        final int occupantId;
+        final int roomId;
+        final String roomNumber;
+        final String message;
+
+        OccupantRegistrationResult(boolean ok, int occupantId, int roomId, String roomNumber, String message) {
+            this.ok = ok;
+            this.occupantId = occupantId;
+            this.roomId = roomId;
+            this.roomNumber = roomNumber;
+            this.message = message;
+        }
+    }
+
     static class PremisesInfo {
         final int premisesId;
         final String name;
@@ -506,7 +522,7 @@ public class Management {
 
         String normalizedPriority = normalizePriority(priority);
 
-        // Step 1: Validate room and occupant
+        // Step 1: Validate room and occupant (room must belong to premises and either be unassigned or belong to this occupant)
         String checkQuery = """
                 SELECT r.room_number, u.name AS occupant_name
                 FROM rooms r
@@ -516,6 +532,7 @@ public class Management {
                     AND u.role = 'Occupant'
                 WHERE r.room_id = ?
                 AND r.premises_id = ?
+                AND (r.occupant_id IS NULL OR r.occupant_id = u.user_id)
                 """;
 
         // Step 2: Insert complaint
@@ -1685,6 +1702,7 @@ public class Management {
     // 15. REGISTER ADMIN OR OCCUPANT
     // ==================================================
 
+    public static final int SINGLE_SEAT_CAPACITY = 1;
     public static final String EMAIL_REGEX = "^[A-Za-z]+[0-9]+@gmail\\.com$";
     public static final String EMAIL_RULE_MSG =
             "Invalid email! Format must be text followed by numbers and @gmail.com (e.g. hitesh29@gmail.com).";
@@ -1697,9 +1715,12 @@ public class Management {
             String email, String password,
             String role) {
 
-        if (!role.equalsIgnoreCase("Admin")
-                && !role.equalsIgnoreCase("Occupant")) {
+        if ("Occupant".equalsIgnoreCase(role)) {
+            System.err.println("[ERR] Occupant registration requires registering a room. Use registerOccupantWithRoom().");
+            return -1;
+        }
 
+        if (!role.equalsIgnoreCase("Admin")) {
             System.err.println("[ERR] Invalid user role.");
             return -1;
         }
@@ -1755,9 +1776,157 @@ public class Management {
         return -1;
     }
 
+    public OccupantRegistrationResult registerOccupantWithRoom(
+            int premisesId,
+            String name,
+            String email,
+            String password,
+            String roomNumber) {
+
+        if (name == null || name.isBlank()
+                || email == null || email.isBlank()
+                || password == null || password.isBlank()
+                || roomNumber == null || roomNumber.isBlank()) {
+            String msg = "Occupant name, email, password, and an existing room number are required.";
+            System.err.println("[ERR] " + msg);
+            return new OccupantRegistrationResult(false, -1, -1, "", msg);
+        }
+
+        if (!isValidEmail(email)) {
+            System.err.println("[ERR] " + EMAIL_RULE_MSG);
+            return new OccupantRegistrationResult(false, -1, -1, "", EMAIL_RULE_MSG);
+        }
+
+        String cleanName = name.trim();
+        String cleanEmail = email.trim();
+        String cleanRoomNumber = roomNumber.trim();
+
+        String checkRoomSql = """
+                SELECT room_id, room_number, occupant_id
+                FROM rooms
+                WHERE premises_id = ? AND LOWER(room_number) = LOWER(?)
+                FOR UPDATE
+                """;
+        String checkEmailSql = """
+                SELECT user_id
+                FROM users
+                WHERE premises_id = ? AND LOWER(email) = LOWER(?)
+                """;
+        String insertUserSql = """
+                INSERT INTO users (premises_id, name, email, password, role)
+                VALUES (?, ?, ?, ?, 'Occupant')
+                """;
+        String claimRoomSql = """
+                UPDATE rooms
+                SET capacity = ?, occupant_id = ?
+                WHERE room_id = ?
+                """;
+
+        try (Connection con = Database.getConnection()) {
+            con.setAutoCommit(false);
+            try {
+                Integer existingRoomId = null;
+                String canonicalRoomNumber = cleanRoomNumber;
+                Integer existingOccupantId = null;
+
+                try (PreparedStatement ps = con.prepareStatement(checkRoomSql)) {
+                    ps.setInt(1, premisesId);
+                    ps.setString(2, cleanRoomNumber);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            existingRoomId = rs.getInt("room_id");
+                            canonicalRoomNumber = rs.getString("room_number");
+                            int occ = rs.getInt("occupant_id");
+                            if (!rs.wasNull() && occ > 0) {
+                                existingOccupantId = occ;
+                            }
+                        }
+                    }
+                }
+
+                if (existingRoomId == null) {
+                    con.rollback();
+                    String msg = "Room " + cleanRoomNumber
+                            + " does not exist in this premises. Please add the room first!";
+                    System.err.println("[ERR] " + msg);
+                    return new OccupantRegistrationResult(false, -1, -1, cleanRoomNumber, msg);
+                }
+
+                if (existingOccupantId != null) {
+                    con.rollback();
+                    String msg = "Room " + canonicalRoomNumber
+                            + " is already occupied! All rooms have single-seat capacity (1).";
+                    System.err.println("[ERR] " + msg);
+                    return new OccupantRegistrationResult(false, -1, -1, canonicalRoomNumber, msg);
+                }
+
+                try (PreparedStatement ps = con.prepareStatement(checkEmailSql)) {
+                    ps.setInt(1, premisesId);
+                    ps.setString(2, cleanEmail);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            con.rollback();
+                            String msg = "Occupant registration failed: email already exists in this premises.";
+                            System.err.println("[ERR] " + msg);
+                            return new OccupantRegistrationResult(false, -1, -1, canonicalRoomNumber, msg);
+                        }
+                    }
+                }
+
+                int occupantId = -1;
+                try (PreparedStatement ps = con.prepareStatement(insertUserSql, Statement.RETURN_GENERATED_KEYS)) {
+                    ps.setInt(1, premisesId);
+                    ps.setString(2, cleanName);
+                    ps.setString(3, cleanEmail);
+                    ps.setString(4, password);
+                    ps.executeUpdate();
+                    try (ResultSet rs = ps.getGeneratedKeys()) {
+                        if (rs.next()) {
+                            occupantId = rs.getInt(1);
+                        }
+                    }
+                }
+
+                if (occupantId <= 0) {
+                    con.rollback();
+                    return new OccupantRegistrationResult(false, -1, -1, canonicalRoomNumber,
+                            "Failed to create occupant record.");
+                }
+
+                try (PreparedStatement ps = con.prepareStatement(claimRoomSql)) {
+                    ps.setInt(1, SINGLE_SEAT_CAPACITY);
+                    ps.setInt(2, occupantId);
+                    ps.setInt(3, existingRoomId);
+                    if (ps.executeUpdate() != 1) {
+                        con.rollback();
+                        return new OccupantRegistrationResult(false, -1, -1, canonicalRoomNumber,
+                                "Failed to assign room to occupant.");
+                    }
+                }
+
+                con.commit();
+                String okMsg = "Occupant registered (ID: " + occupantId + ") and assigned to Room "
+                        + canonicalRoomNumber + " (Single Seat)!";
+                System.out.println("[OK] " + okMsg);
+                return new OccupantRegistrationResult(true, occupantId, existingRoomId, canonicalRoomNumber, okMsg);
+            } catch (SQLException e) {
+                con.rollback();
+                throw e;
+            }
+        } catch (SQLException e) {
+            System.err.println("[ERR] Occupant & room registration failed: " + e.getMessage());
+            return new OccupantRegistrationResult(false, -1, -1, cleanRoomNumber,
+                    "Registration failed: " + e.getMessage());
+        }
+    }
+
     // ==================================================
     // 16. ADD ROOM
     // ==================================================
+
+    public boolean addRoom(int premisesId, String roomNumber, String roomType) {
+        return addRoom(premisesId, roomNumber, roomType, SINGLE_SEAT_CAPACITY);
+    }
 
     public boolean addRoom(int premisesId, String roomNumber,
             String roomType, int capacity) {
@@ -1768,9 +1937,9 @@ public class Management {
             return false;
         }
 
-        if (capacity <= 0) {
+        if (capacity != SINGLE_SEAT_CAPACITY) {
 
-            System.err.println("[ERR] Capacity must be greater than zero.");
+            System.err.println("[ERR] All rooms currently have single-seat capacity (capacity must be 1).");
 
             return false;
         }
@@ -1787,11 +1956,11 @@ public class Management {
             ps.setInt(1, premisesId);
             ps.setString(2, roomNumber.trim());
             ps.setString(3, roomType.trim());
-            ps.setInt(4, capacity);
+            ps.setInt(4, SINGLE_SEAT_CAPACITY);
 
             ps.executeUpdate();
 
-            System.out.println("[OK] Room added successfully!");
+            System.out.println("[OK] Room added successfully (Capacity: 1 - Single Seat)!");
 
             return true;
 
@@ -2040,10 +2209,12 @@ public class Management {
 
     List<Room> fetchRooms(int premisesId) {
         String query = """
-                SELECT room_id, room_number, room_type, capacity
-                FROM rooms
-                WHERE premises_id = ?
-                ORDER BY room_id
+                SELECT r.room_id, r.room_number, r.room_type, r.capacity,
+                       r.occupant_id, u.name AS occupant_name
+                FROM rooms r
+                LEFT JOIN users u ON r.occupant_id = u.user_id
+                WHERE r.premises_id = ?
+                ORDER BY r.room_id
                 """;
 
         List<Room> rooms = new ArrayList<>();
@@ -2056,11 +2227,15 @@ public class Management {
             try (ResultSet rs = ps.executeQuery()) {
 
                 while (rs.next()) {
+                    int occIdVal = rs.getInt("occupant_id");
+                    Integer occId = rs.wasNull() ? null : occIdVal;
                     rooms.add(new Room(
                             rs.getInt("room_id"),
                             rs.getString("room_number"),
                             rs.getString("room_type"),
-                            rs.getInt("capacity")));
+                            rs.getInt("capacity"),
+                            occId,
+                            rs.getString("occupant_name")));
                 }
             }
         } catch (SQLException e) {
@@ -2069,9 +2244,53 @@ public class Management {
         return rooms;
     }
 
+    List<Room> fetchRoomsForOccupant(int premisesId, int occupantId) {
+        String query = """
+                SELECT r.room_id, r.room_number, r.room_type, r.capacity,
+                       r.occupant_id, u.name AS occupant_name
+                FROM rooms r
+                LEFT JOIN users u ON r.occupant_id = u.user_id
+                WHERE r.premises_id = ? AND r.occupant_id = ?
+                ORDER BY r.room_id
+                """;
+
+        List<Room> rooms = new ArrayList<>();
+        try (Connection con = Database.getConnection();
+                PreparedStatement ps = con.prepareStatement(query)) {
+            ps.setInt(1, premisesId);
+            ps.setInt(2, occupantId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    int occIdVal = rs.getInt("occupant_id");
+                    Integer occId = rs.wasNull() ? null : occIdVal;
+                    rooms.add(new Room(
+                            rs.getInt("room_id"),
+                            rs.getString("room_number"),
+                            rs.getString("room_type"),
+                            rs.getInt("capacity"),
+                            occId,
+                            rs.getString("occupant_name")));
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("[ERR] Unable to fetch occupant room: " + e.getMessage());
+        }
+
+        if (rooms.isEmpty()) {
+            return fetchRooms(premisesId);
+        }
+        return rooms;
+    }
+
     public boolean displayRooms(int premisesId) {
         List<Room> rooms = fetchRooms(premisesId);
         displayList(rooms, "AVAILABLE ROOMS", "No rooms registered yet!");
+        return !rooms.isEmpty();
+    }
+
+    public boolean displayRoomsForOccupant(int premisesId, int occupantId) {
+        List<Room> rooms = fetchRoomsForOccupant(premisesId, occupantId);
+        displayList(rooms, "YOUR REGISTERED ROOM", "No rooms registered yet!");
         return !rooms.isEmpty();
     }
 

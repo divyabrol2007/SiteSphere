@@ -259,25 +259,35 @@ public class Main {
 
     static void registerOccupantMenu() {
         System.out.println("\n--- OCCUPANT REGISTRATION ---");
+        java.util.List<Room> rooms = management.fetchRooms(currentPremisesId);
+        boolean hasVacant = rooms.stream().anyMatch(r -> r.getOccupantId() == null);
+        if (!hasVacant) {
+            System.out.println("[WARN] No vacant single-seat rooms exist in this premises. Please add a room first.");
+            return;
+        }
+        management.displayRooms(currentPremisesId);
+
         String name = readNonEmptyLine("Enter Occupant Name: ");
         String email = readValidEmail("Enter Occupant Email: ");
         String password = readNonEmptyLine("Create Password: ");
+        String roomNumber = readNonEmptyLine("Enter Existing Vacant Room Number: ");
 
-        int occupantId = management.registerUser(currentPremisesId, name, email, password, "Occupant");
-        if (occupantId > 0) {
-            System.out.println("[OK] Occupant registered successfully! Occupant ID: " + occupantId);
+        Management.OccupantRegistrationResult res = management.registerOccupantWithRoom(
+                currentPremisesId, name, email, password, roomNumber);
+        if (res.ok) {
+            System.out.println("[OK] " + res.message);
         } else {
-            System.err.println("[ERR] Occupant registration failed!");
+            System.err.println("[ERR] " + res.message);
         }
     }
 
     static void addRoomMenu() {
-        System.out.println("\n--- ADD ROOM ---");
+        System.out.println("\n--- ADD ROOM (SINGLE SEAT CAPACITY) ---");
         String roomNumber = readNonEmptyLine("Enter Room Number: ");
         String roomType = readNonEmptyLine("Enter Room Type: ");
-        int capacity = readInt("Enter Room Capacity: ");
+        System.out.println("  Room Capacity: " + Management.SINGLE_SEAT_CAPACITY + " (Single Seat)");
 
-        management.addRoom(currentPremisesId, roomNumber, roomType, capacity);
+        management.addRoom(currentPremisesId, roomNumber, roomType, Management.SINGLE_SEAT_CAPACITY);
     }
 
     // ==================================================
@@ -320,7 +330,7 @@ public class Main {
 
     static void registerComplaintMenu(User user) {
         System.out.println("\n--- REGISTER COMPLAINT ---");
-        boolean roomsAvailable = management.displayRooms(currentPremisesId);
+        boolean roomsAvailable = management.displayRoomsForOccupant(currentPremisesId, user.getUserId());
         if (!roomsAvailable) {
             System.out.println("[WARN] Please contact Admin to register a room first.");
             return;

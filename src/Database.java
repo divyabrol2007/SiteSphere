@@ -96,13 +96,19 @@ public class Database {
                 premises_id INT NOT NULL,
                 room_number VARCHAR(20) NOT NULL,
                 room_type VARCHAR(50) NOT NULL,
-                capacity INT NOT NULL,
+                capacity INT NOT NULL DEFAULT 1,
+                occupant_id INT NULL DEFAULT NULL,
 
                 UNIQUE (premises_id, room_number),
+                UNIQUE (occupant_id),
 
                 FOREIGN KEY (premises_id)
                 REFERENCES premises(premises_id)
-                ON DELETE CASCADE
+                ON DELETE CASCADE,
+
+                FOREIGN KEY (occupant_id)
+                REFERENCES users(user_id)
+                ON DELETE SET NULL
             )
             """,
 
@@ -240,6 +246,13 @@ public class Database {
                 "escalation_count", "INT DEFAULT 0");
         addColumnIfMissing(con, meta, catalog, "complaints",
                 "resolved_at", "TIMESTAMP NULL DEFAULT NULL");
+        addColumnIfMissing(con, meta, catalog, "rooms",
+                "occupant_id", "INT NULL DEFAULT NULL");
+
+        // All rooms currently operate with single-seat capacity (1).
+        try (Statement stmt = con.createStatement()) {
+            stmt.executeUpdate("UPDATE rooms SET capacity = 1 WHERE capacity <> 1");
+        }
     }
 
     private static void addColumnIfMissing(

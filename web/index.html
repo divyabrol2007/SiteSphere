@@ -255,11 +255,12 @@
                 </div>
                 <div class="form-group">
                   <label>Room Type</label>
-                  <input type="text" id="room-type" placeholder="e.g. Single, Double, Lab, Ward" required />
+                  <input type="text" id="room-type" placeholder="e.g. Single, AC Single, Studio" required />
                 </div>
                 <div class="form-group">
-                  <label>Capacity</label>
-                  <input type="number" id="room-capacity" min="1" value="1" required />
+                  <label>Capacity (Single Seat)</label>
+                  <input type="number" id="room-capacity" min="1" max="1" value="1" readonly required />
+                  <small class="muted">All rooms currently have single-seat capacity (1).</small>
                 </div>
                 <button type="submit" class="btn btn-primary">Add Room</button>
               </form>
@@ -281,7 +282,14 @@
                   <label>Password</label>
                   <input type="password" id="occ-password" required />
                 </div>
-                <button type="submit" class="btn btn-primary">Register Occupant</button>
+                <div class="form-group">
+                  <label>Assign Registered Room</label>
+                  <select id="occ-room-number" required>
+                    <option value="">No vacant rooms registered — add a room first</option>
+                  </select>
+                  <small class="muted" id="occ-room-hint">Register a room under "Add Room" first before registering an occupant (single-seat capacity = 1).</small>
+                </div>
+                <button type="submit" id="occ-submit-btn" class="btn btn-primary" disabled>Register Occupant</button>
               </form>
             </div>
           </div>
@@ -296,6 +304,7 @@
                     <th>Room Number</th>
                     <th>Room Type</th>
                     <th>Capacity</th>
+                    <th>Occupant</th>
                   </tr>
                 </thead>
                 <tbody id="admin-rooms-tbody"></tbody>

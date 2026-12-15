@@ -408,16 +408,23 @@ public class WebServer {
             String roomNumber = str(body, "roomNumber");
             String roomType = str(body, "roomType");
             Integer capacity = intVal(body, "capacity");
-            if (isBlank(roomNumber) || isBlank(roomType) || capacity == null || capacity <= 0) {
-                sendJson(ex, 400, jsonError("Room number, room type, and positive capacity are required."));
+            if (capacity == null) {
+                capacity = Management.SINGLE_SEAT_CAPACITY;
+            }
+            if (isBlank(roomNumber) || isBlank(roomType)) {
+                sendJson(ex, 400, jsonError("Room number and room type are required."));
                 return;
             }
-            boolean added = management.addRoom(s.premisesId, roomNumber, roomType, capacity);
+            if (capacity != Management.SINGLE_SEAT_CAPACITY) {
+                sendJson(ex, 400, jsonError("All rooms currently have single-seat capacity (1)."));
+                return;
+            }
+            boolean added = management.addRoom(s.premisesId, roomNumber, roomType, Management.SINGLE_SEAT_CAPACITY);
             if (!added) {
                 sendJson(ex, 400, jsonError("Could not add room (room number may already exist)."));
                 return;
             }
-            sendJson(ex, 200, "{\"ok\":true,\"message\":" + q("Room " + roomNumber.trim() + " added successfully!") + "}");
+            sendJson(ex, 200, "{\"ok\":true,\"message\":" + q("Room " + roomNumber.trim() + " added (Single Seat)!") + "}");
             return;
         }
         sendJson(ex, 405, jsonError("Method not allowed"));
@@ -520,9 +527,10 @@ public class WebServer {
         String name = str(body, "name");
         String email = str(body, "email");
         String password = str(body, "password");
+        String roomNumber = str(body, "roomNumber");
 
-        if (isBlank(name) || isBlank(email) || isBlank(password)) {
-            sendJson(ex, 400, jsonError("Occupant name, email, and password are required."));
+        if (isBlank(name) || isBlank(email) || isBlank(password) || isBlank(roomNumber)) {
+            sendJson(ex, 400, jsonError("Occupant name, email, password, and an existing room number are required."));
             return;
         }
         if (!Management.isValidEmail(email)) {
@@ -530,13 +538,16 @@ public class WebServer {
             return;
         }
 
-        int occupantId = management.registerUser(s.premisesId, name, email, password, "Occupant");
-        if (occupantId <= 0) {
-            sendJson(ex, 400, jsonError("Occupant registration failed (email may already exist in this premises)."));
+        Management.OccupantRegistrationResult res = management.registerOccupantWithRoom(
+                s.premisesId, name, email, password, roomNumber);
+        if (!res.ok) {
+            sendJson(ex, 400, jsonError(res.message));
             return;
         }
-        sendJson(ex, 200, "{\"ok\":true,\"occupantId\":" + occupantId
-                + ",\"message\":" + q("Occupant registered successfully! Occupant ID: " + occupantId) + "}");
+        sendJson(ex, 200, "{\"ok\":true,\"occupantId\":" + res.occupantId
+                + ",\"roomId\":" + res.roomId
+                + ",\"roomNumber\":" + q(res.roomNumber)
+                + ",\"message\":" + q(res.message) + "}");
     }
 
     private static void handleAdminAssign(HttpExchange ex) throws IOException {
@@ -615,7 +626,7 @@ public class WebServer {
         SessionData s = requireAuth(ex, "Occupant");
         if (s == null) return;
 
-        List<Room> rooms = management.fetchRooms(s.premisesId);
+        List<Room> rooms = management.fetchRoomsForOccupant(s.premisesId, s.userId);
         sendJson(ex, 200, "{\"ok\":true,\"rooms\":" + roomsToJson(rooms) + "}");
     }
 
@@ -963,7 +974,9 @@ public class WebServer {
               .append("\"roomId\":").append(r.getRoomId()).append(',')
               .append("\"roomNumber\":").append(q(r.getRoomNumber())).append(',')
               .append("\"roomType\":").append(q(r.getRoomType())).append(',')
-              .append("\"capacity\":").append(r.getCapacity())
+              .append("\"capacity\":").append(r.getCapacity()).append(',')
+              .append("\"occupantId\":").append(r.getOccupantId() == null ? "null" : r.getOccupantId()).append(',')
+              .append("\"occupantName\":").append(q(r.getOccupantName()))
               .append('}');
         }
         sb.append(']');

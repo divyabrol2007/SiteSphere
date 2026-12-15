@@ -1,0 +1,201 @@
+================================================================================
+SITESPHERE - UNIVERSAL PREMISES & FACILITY MANAGEMENT SYSTEM
+FILE 4: OLD_VS_NEW_CODE_COMPARISON.txt
+================================================================================
+
+This document compares the original SiteSphere codebase against the final
+enhanced implementation across architecture, database schema, each Java file,
+security/authorization, and console presentation.
+
+
+================================================================================
+1. HIGH-LEVEL ARCHITECTURAL COMPARISON
+================================================================================
+Aspect                  | Original Implementation    | Final Implementation
+------------------------+----------------------------+--------------------------
+Java Source Files       | 5 files in src/            | Same 5 files preserved
+                        | (Database, User, Premises, | (no extra .java files)
+                        |  Management, Main)         |
+External Config         | None                       | config/escalation_rules.txt
+Database Tables         | 7 tables                   | 8 tables (+ notifications)
+complaints Columns      | Standard 11 columns        | +3 safely added columns
+                        |                            | (last_escalated_at,
+                        |                            |  escalation_count,
+                        |                            |  resolved_at)
+Java Streams            | Not used                   | Analytics Dashboard &
+                        |                            | Staff Streams Explorer
+Java Generics           | ArrayList<Room> /          | Displayable interface +
+                        | ArrayList<StaffCandidate>  | generic displayList(),
+                        | only                       | filterList(), sortList(),
+                        |                            | countByKey()
+File I/O                | None                       | FileReader + BufferedReader
+                        |                            | with fallback & warnings
+Priority Options        | Low, Medium, High,         | Low, Medium, High,
+                        | Emergency                  | Critical (Emergency still
+                        |                            | recognized safely)
+Escalation              | None                       | Manual Admin-triggered
+                        |                            | SLA check using DB times
+Notifications           | None                       | Persisted MySQL inbox +
+                        |                            | unread badges + 5 triggers
+Authorization           | Basic login & review check | Strict premises/user
+                        |                            | scoping on complaints,
+                        |                            | assignments, start/complete
+Input Handling          | sc.nextInt()/nextDouble()  | Safe readInt(), readDouble(),
+                        | (vulnerable to mismatch)   | readNonEmptyLine()
+Console UI              | Plain === banners &        | ConsoleUI: ANSI colors,
+                        | System.out.println         | Unicode/ASCII box menus,
+                        |                            | progress bars, badges
+
+
+================================================================================
+2. DATABASE.JAVA COMPARISON
+================================================================================
+OLD (212 lines):
+- Created 7 tables: premises, users, rooms, staff_profiles, complaints,
+  reviews, tips.
+- Printed plain System.out.println status lines.
+- No schema inspection or column migration logic.
+
+NEW (268 lines):
+- Preserves SERVER_URL, DATABASE_URL, USERNAME, PASSWORD, getConnection(),
+  and all 7 original CREATE TABLE IF NOT EXISTS statements untouched.
+- Adds 8th table in createTables(Connection):
+    notifications (notification_id, user_id, message, notification_type,
+                   is_read, created_at, FK user_id ON DELETE CASCADE)
+- Adds ensureSafeSchemaUpdates(Connection) and addColumnIfMissing(...):
+  * Uses DatabaseMetaData.getColumns(...) to inspect complaints before running
+    ALTER TABLE.
+  * Safely adds last_escalated_at, escalation_count, and resolved_at only if
+    missing, preserving 100% of existing rows.
+- Uses ConsoleUI.info(...) and ConsoleUI.success(...) for startup output.
+
+
+================================================================================
+3. USER.JAVA COMPARISON
+================================================================================
+OLD (182 lines):
+- abstract class User with Admin, Staff, Occupant subclasses.
+- displayBasicDetails() and displayDetails() used plain System.out.println
+  and "===== ... =====" headers.
+
+NEW (182 lines):
+- Preserves every class, constructor, field, getter, setter, and updateRating()
+  signature identically.
+- Replaces plain print lines in displayBasicDetails() and displayDetails()
+  with ConsoleUI.printSection(...), ConsoleUI.kv(...), and
+  ConsoleUI.formatAvailability(availability), plus formatted rating (%.2f / 5.00).
+
+
+================================================================================
+4. PREMISES.JAVA COMPARISON
+================================================================================
+OLD (177 lines):
+- Premises (with ArrayList<Room>) and Room classes.
+- Room.displayRoomDetails() printed 5 separate lines with "-----".
+
+NEW (191 lines):
+- Preserves all fields, constructors, getters, setters, addRoom, removeRoom,
+  displayRooms, and displayPremisesDetails signatures.
+- Adds package-private interface Displayable { String toDisplayCard(); }.
+- Room now implements Displayable, providing a clean aligned card via
+  toDisplayCard() and toString() so List<Room> works seamlessly with
+  Management.displayList(List<T>).
+- Updates Premises output calls to use ConsoleUI.printSection/kv/success/error.
+
+
+================================================================================
+5. MANAGEMENT.JAVA COMPARISON (1448 lines -> 2507 lines)
+================================================================================
+A. Domain Models & Generics:
+   OLD: Only StaffCandidate existed; rooms and complaints were printed directly
+        inside ResultSet while-loops.
+   NEW: Added ComplaintRecord and NotificationItem alongside StaffCandidate,
+        all implementing Displayable. Added generic methods:
+        displayList(List<T>), bounded displayList(List<T extends Displayable>,
+        title, emptyMsg), filterList(), sortList(), and countByKey().
+
+B. Complaint Registration:
+   OLD: Validated room/occupant and inserted complaint; returned complaintId.
+   NEW: Rejects blank category/description, normalizes priority, wraps insert +
+        notifyAdmins(..., "NEW_COMPLAINT") in a single JDBC transaction.
+
+C. Complaint Viewing Authorization:
+   OLD: Single displayComplaints(premisesId) used by Admin, Occupant, AND Staff
+        (exposing everyone's complaints to all roles).
+   NEW: Kept displayComplaints(premisesId) for Admin; added
+        displayOccupantComplaints(premisesId, occupantId) for Occupant and
+        displayStaffComplaints(premisesId, staffId) for Staff.
+
+D. Staff Assignment & Multithreading:
+   OLD: assignBestAvailableStaff(complaintId), assignUsingThread(complaintId),
+        assignUsingRunnable(complaintId) using AssignmentThread,
+        AssignmentRunnable, and ReentrantLock.
+   NEW: Preserved all 1-arg methods and concurrency primitives, added
+        expectedPremisesId overloads to block cross-premises assignment, and
+        dispatches an ASSIGNMENT notification inside the commit transaction.
+
+E. Start & Complete Complaint:
+   OLD: startComplaint(int) updated status without checking staff or premises
+        and sent no notification. completeComplaint(int) updated status to
+        'Resolved' and freed staff availability, without checking staff/premises
+        ownership, setting resolved_at, or notifying occupant.
+   NEW: Preserved 1-arg methods and added authorized startComplaint(id,
+        staffId, premisesId) and completeComplaint(id, staffId, premisesId).
+        Both enforce staff ownership & premises match inside transactions, set
+        resolved_at = CURRENT_TIMESTAMP on completion, and notify the occupant
+        (STATUS_UPDATE / COMPLAINT_RESOLVED).
+
+F. Sorting Algorithms:
+   OLD: Bubble Sort (rating), Selection Sort (workload), Insertion Sort
+        (availability), Merge Sort (experience) printed with staff.display().
+   NEW: Preserved all 4 sorting algorithms intact; updated output to use
+        generic displayList(list, title, emptyMsg).
+
+G. Newly Added Subsystems in Management.java:
+   - File Reading: resolveEscalationConfigFile(), loadEscalationRules(),
+     createFallbackEscalationRules(), displayEscalationRules().
+   - Escalation: runEscalationCheck(premisesId), getNextEscalatedPriority(),
+     displayUnresolvedCriticalComplaints(premisesId).
+   - Streams Analytics: displayAnalyticsDashboard(premisesId),
+     displayStaffStreamsInsights(premisesId, departmentFilter).
+   - Notifications: createNotification(), notifyAdmins(),
+     getUnreadNotificationCount(), fetchNotifications(),
+     displayNotifications(), markNotificationAsRead(),
+     markAllNotificationsAsRead().
+
+
+================================================================================
+6. MAIN.JAVA COMPARISON (762 lines -> 1141 lines)
+================================================================================
+A. Console Styling:
+   OLD: Plain System.out.println banners and menus.
+   NEW: Includes ConsoleUI class with role-specific box menus, ANSI color theme
+        with NO_COLOR/FORCE_COLOR/OS detection, adaptive Unicode/ASCII borders,
+        progress bars, priority/status/notification badges, and briefLoader().
+
+B. Input Safety:
+   OLD: Direct sc.nextInt() and sc.nextDouble() calls (risk of
+        InputMismatchException and skipped newlines).
+   NEW: readInt(), readDouble(), and readNonEmptyLine() read full trimmed lines
+        and re-prompt gracefully on invalid input.
+
+C. Dashboard Menus:
+   OLD:
+   - Admin Menu: Options 1-11, 12 (Logout), 13 (Register Occupant).
+   - Occupant Menu: Options 1-4, 5 (Logout). Priority 4 was "Emergency".
+   - Staff Menu: Options 1-3, 4 (Logout).
+   NEW:
+   - Admin Menu: Preserves 1-11, moves Register Occupant to [12], adds
+     [13] View Analytics Dashboard, [14] Escalation Management,
+     [15] View Notifications [X Unread], [16] Staff Analytics & Filter
+     (Streams), and [0] Logout.
+   - Escalation Submenu: escalationManagementMenu() ([1] Run Check, [2] View
+     Rules, [3] View Unresolved Critical Complaints, [0] Back).
+   - Occupant Menu: [1] Register Complaint (priority 4 is now "Critical"),
+     [2] View My Complaints (scoped), [3] Submit Review, [4] Give Tip,
+     [5] View Notifications [X Unread], [0] Logout.
+   - Staff Menu: [1] View My Assigned Complaints (scoped), [2] Start
+     Complaint (authorized), [3] Complete Complaint (authorized),
+     [4] View Notifications [X Unread], [0] Logout.
+   - Shared Notifications Center: notificationsMenu(User) for all roles.
+================================================================================

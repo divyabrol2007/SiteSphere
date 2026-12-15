@@ -1,0 +1,7 @@
+# SiteSphere Automatic Escalation Rules
+# Format: Priority=Hours
+# Supported Priorities: Critical, High, Medium, Low
+Critical=6
+High=24
+Medium=72
+Low=120

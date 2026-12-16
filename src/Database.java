@@ -15,7 +15,7 @@ public class Database {
 
     private static final String USERNAME = "root";
 
-    private static final String PASSWORD = "Phantomxdobby1618@";
+    private static final String PASSWORD = "password";
 
 
     public static Connection getConnection() throws SQLException {

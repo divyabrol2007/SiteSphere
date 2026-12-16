@@ -291,7 +291,7 @@ public class Main {
     }
 
     // ==================================================
-    // OCCUPANT DASHBOARD
+    // OCCUPANT DASHBOARD BY ARNAV GARG
     // ==================================================
 
     static void occupantMenu(User user) {
@@ -376,11 +376,13 @@ public class Main {
         int complaintId = readInt("Enter Complaint ID: ");
         double amount = readDouble("Enter Tip Amount: ");
 
+
+        
         management.addTip(complaintId, user.getUserId(), amount);
     }
 
     // ==================================================
-    // STAFF DASHBOARD
+    // STAFF DASHBOARD BY ARNAV GARG
     // ==================================================
 
     static void staffMenu(User user) {
@@ -422,7 +424,7 @@ public class Main {
     }
 
     // ==================================================
-    // SHARED NOTIFICATIONS CENTER
+    // SHARED NOTIFICATIONS CENTER BY ARNAV GARG
     // ==================================================
 
     static void notificationsMenu(User user) {

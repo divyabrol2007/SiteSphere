@@ -571,15 +571,82 @@
   // MODAL HELPERS (REVIEW & TIP)
   // ==================================================
 
-  function openModal(title, html) {
+  function openModal(title, html, wide = false) {
     document.getElementById("modal-title").textContent = title;
     document.getElementById("modal-body").innerHTML = html;
+    const card = document.querySelector("#modal-backdrop .modal-card");
+    if (card) {
+      card.classList.toggle("modal-card-wide", Boolean(wide));
+    }
     document.getElementById("modal-backdrop").classList.remove("hidden");
   }
 
   function closeModal() {
     document.getElementById("modal-backdrop").classList.add("hidden");
     document.getElementById("modal-body").innerHTML = "";
+    const card = document.querySelector("#modal-backdrop .modal-card");
+    if (card) {
+      card.classList.remove("modal-card-wide");
+    }
+  }
+
+  function openDocsModal() {
+    openModal("SiteSphere — Documentation & User Guide", `
+      <div class="docs-content">
+        <div class="docs-section">
+          <h4>What Is SiteSphere?</h4>
+          <p>
+            <strong>SiteSphere</strong> is a Universal Premises &amp; Facility Management System built with Java and MySQL.
+            It replaces manual registers, phone calls, and scattered chats with a centralized portal for managing
+            <strong>Hostels, Hospitals, Colleges, Offices, Residential Societies</strong>, and other multi-room properties.
+          </p>
+          <ul>
+            <li><strong>Multi-Premises Isolation:</strong> Each property has its own Premises ID keeping users, rooms, staff, complaints, and analytics completely separate.</li>
+            <li><strong>Smart &amp; Thread-Safe Dispatch:</strong> Ranks technicians by availability, rating, experience, and workload, and assigns them safely with database row locking.</li>
+            <li><strong>SLA Auto-Escalation &amp; Alerts:</strong> Escalates aging unresolved complaints (<code>Low &rarr; Medium &rarr; High &rarr; Critical</code>) and sends persistent role notifications.</li>
+          </ul>
+        </div>
+
+        <div class="docs-section">
+          <h4>Getting Started (Register Premises &amp; Login)</h4>
+          <ol>
+            <li><strong>New Facility:</strong> Click the <strong>Register Premises</strong> tab, enter your premises name, address, category, and initial <strong>Admin</strong> credentials, then submit.</li>
+            <li><strong>Log In:</strong> On the <strong>Login</strong> tab, select your premises (or enter its <strong>Premises ID</strong>), type your email &amp; password, and click <strong>Login to Portal</strong>.</li>
+            <li><em>Note:</em> All accounts are scoped to a Premises ID and require valid email credentials during registration.</li>
+          </ol>
+        </div>
+
+        <div class="docs-section">
+          <h4>Admin Side Guide (Facility Control Center)</h4>
+          <ol>
+            <li><strong>Step 1 — Add Rooms First:</strong> Open <strong>Rooms &amp; Occupants &rarr; Add Room</strong>. All rooms currently have <strong>single-seat capacity (1)</strong>.</li>
+            <li><strong>Step 2 — Register Occupants:</strong> Under <strong>Register Occupant</strong>, select an already-registered <strong>vacant</strong> room to assign the occupant (an occupant cannot be registered without an existing vacant room).</li>
+            <li><strong>Step 3 — Register &amp; Sort Staff:</strong> Open <strong>Staff &amp; Sorting</strong> to add maintenance technicians with department and years of experience. Sort/filter staff using Recommendation Score, Rating (Bubble Sort), Experience (Merge Sort), Workload (Selection Sort), or Availability (Insertion Sort).</li>
+            <li><strong>Step 4 — Assign Complaints:</strong> Open <strong>Complaints &amp; Assignment</strong>, filter by status, and assign <code>Pending</code> complaints to the best-available staff using <strong>Direct</strong>, <strong>Thread</strong>, or <strong>Runnable</strong> mode.</li>
+            <li><strong>Step 5 — Analytics, Escalation &amp; Alerts:</strong> Monitor KPIs and distributions in <strong>Overview &amp; Analytics</strong>, run SLA checks in <strong>Escalation Engine</strong> (default: Critical 6h, High 24h, Medium 72h, Low 120h), and manage alerts in <strong>Notifications</strong>.</li>
+          </ol>
+        </div>
+
+        <div class="docs-section">
+          <h4>User Side Guide — Occupant</h4>
+          <ol>
+            <li>Log in with the <strong>Premises ID</strong> and credentials created by your Admin.</li>
+            <li>Open <strong>Submit Complaint</strong>, verify your registered room, enter Category (e.g. Plumbing, Electrical, Wi-Fi), choose Priority (<code>Low</code>, <code>Medium</code>, <code>High</code>, <code>Critical</code>), and describe the issue.</li>
+            <li>Track progress in <strong>My Complaints</strong> (<code>Pending &rarr; Assigned &rarr; In Progress &rarr; Resolved</code>) and check status updates in <strong>Notifications</strong>.</li>
+            <li>Once a complaint reaches <strong>Resolved</strong>, submit a <strong>1–5 star Review</strong> and/or an optional <strong>Tip</strong> for the assigned technician.</li>
+          </ol>
+        </div>
+
+        <div class="docs-section">
+          <h4>User Side Guide — Maintenance Staff</h4>
+          <ol>
+            <li>Log in with your <strong>Premises ID</strong> and Staff credentials to view your live profile stats (Department, Experience, Availability, Rating, Active Tasks).</li>
+            <li>Open <strong>Assigned Complaints</strong> to inspect jobs assigned to you and check alerts in <strong>Notifications</strong>.</li>
+            <li>Click <strong>Start Work</strong> (<code>Assigned &rarr; In Progress</code>) when beginning repairs, then click <strong>Mark Resolved</strong> (<code>In Progress &rarr; Resolved</code>) upon completion (your availability resets automatically when active tasks reach 0).</li>
+          </ol>
+        </div>
+      </div>
+    `, true);
   }
 
   function openReviewModal(complaintId) {
@@ -1051,9 +1118,16 @@
       }
     });
 
+    document.getElementById("btn-open-docs").addEventListener("click", openDocsModal);
+
     document.getElementById("modal-close").addEventListener("click", closeModal);
     document.getElementById("modal-backdrop").addEventListener("click", (e) => {
       if (e.target.id === "modal-backdrop") closeModal();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !document.getElementById("modal-backdrop").classList.contains("hidden")) {
+        closeModal();
+      }
     });
   }
 
